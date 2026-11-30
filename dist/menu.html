@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="blue">
+<head>
+<meta charset="UTF-8">
+<title>Quickuuu 短语菜单</title>
+<style>
+  /* ============================================================
+   * 本文件是「实际弹出菜单」的唯一实现，样式逐项对齐软件内
+   * 「菜单预览」页（index.html 视图5 的 .menu 组件）：
+   *   序号徽标   18×18 / 圆角 4px / 灰底 #F2F2F2 + #5A5A5A 数字，选中反色为强调色底白字
+   *   条目行     标题 13px + 描述 11px（#8A8A8A、上边距 1px），min-height 38px
+   *   条目内边距 6px 8px，行间距由 min-height 与内容撑开，与预览一致
+   *   列表内边距 4px，标题区高 30px、底部分隔线 #F0F0F0
+   *   外框       圆角 8px（--radius），阴影 0 10px 28px rgba(0,0,0,.16) + 1px 描边
+   * 任何一项改动都必须同步预览页，否则两侧会再次出现视觉差异。
+   * ============================================================ */
+  :root,[data-theme="blue"]{
+    --accent:#0067C0;
+    --accent-dark:#005BA8;
+    --accent-soft:#F0F6FC;
+    --accent-border:#CFE3F7;
+    --text:#1A1A1A;
+    --muted:#6B6B6B;
+    --muted-2:#8A8A8A;
+    --radius:8px;
+  }
+  [data-theme="green"]{
+    --accent:#2F6F4E;
+    --accent-dark:#25593E;
+    --accent-soft:#F0F6F2;
+    --accent-border:#CFE6D9;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;background:transparent;overflow:hidden;}
+  body{
+    font-family:"Microsoft YaHei UI","Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    color:var(--text);-webkit-font-smoothing:antialiased;
+    display:flex;
+  }
+
+  /* 与主界面统一：细、圆角、不贴内容的滚动条 */
+  ::-webkit-scrollbar{width:10px;height:10px;}
+  ::-webkit-scrollbar-track{background:transparent;}
+  ::-webkit-scrollbar-thumb{
+    background:#C8C8C8;border-radius:6px;
+    border:3px solid transparent;background-clip:content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover{background:#AFAFAF;border:3px solid transparent;background-clip:content-box;}
+  ::-webkit-scrollbar-corner{background:transparent;}
+
+  /* ===== 菜单组件：与预览页 .menu 完全一致 ===== */
+  .menu{
+    display:flex;flex-direction:column;width:100%;height:100%;
+    background:#fff;border-radius:var(--radius);
+    box-shadow:0 10px 28px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.07);
+    overflow:hidden;
+  }
+  .menu-head{
+    height:30px;flex:none;display:flex;align-items:center;gap:6px;
+    padding:0 10px;border-bottom:1px solid #F0F0F0;
+    font-size:11.5px;color:var(--muted);
+  }
+  .menu-head .q{
+    font-family:Consolas,monospace;font-size:11.5px;color:var(--accent);
+    background:var(--accent-soft);border-radius:4px;padding:1px 6px;
+  }
+  .menu-head .spacer{flex:1;}
+  .menu-head .cnt{font-family:Consolas,monospace;font-size:11px;color:var(--muted-2);}
+  .menu-body{flex:1;max-height:none;overflow:auto;padding:4px;}
+  .menu-item{
+    min-height:38px;display:flex;align-items:center;gap:10px;
+    padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;
+  }
+  .menu-item:hover{background:#F7F7F7;}
+  .menu-item.hl{background:var(--accent-soft);}
+  .menu-item .num{
+    width:18px;height:18px;border-radius:4px;background:#F2F2F2;color:#5A5A5A;
+    font-size:11px;display:grid;place-items:center;flex:0 0 18px;
+    font-family:Consolas,monospace;
+  }
+  .menu-item.hl .num{background:var(--accent);color:#fff;}
+  .menu-item .lbl{flex:1;min-width:0;}
+  .menu-item .lbl .t{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .menu-item .lbl .d{font-size:11px;color:var(--muted-2);margin-top:1px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .menu-empty{padding:18px 12px;font-size:12.5px;color:var(--muted-2);text-align:center;}
+</style>
+</head>
+<body>
+<div class="menu" id="menu">
+  <div class="menu-head" id="head">
+    <span class="q" id="q">—</span>
+    <span class="spacer"></span>
+    <span class="cnt" id="cnt"></span>
+  </div>
+  <div class="menu-body" id="body">
+    <div class="menu-empty">等待触发…</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var tauri = window.__TAURI__ || {};
+  var core = tauri.core || {};
+  var ev = tauri.event || {};
+  var invoke = core.invoke ? function (c, a) { return core.invoke(c, a || {}); } : function () { return Promise.reject(new Error("Tauri 运行时不可用")); };
+
+  var state = { items: [], selected: 0, showIndex: true, maxRows: 0, lastFit: 0 };
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function applyTheme() {
+    var t = "blue";
+    try { t = localStorage.getItem("quickuuu.theme.v2") || "blue"; } catch (e) {}
+    document.documentElement.setAttribute("data-theme", t === "green" ? "green" : "blue");
+  }
+
+  window.addEventListener("storage", function (e) {
+    if (!e || e.key === "quickuuu.theme.v2") { applyTheme(); }
+  });
+
+  /* 行高由字体度量决定（系统字体、缩放都会影响），常量估算不可能处处精确，
+   * 因此每次渲染后把内容真实高度回报给后端，由后端校正窗口尺寸并重新贴靠光标，
+   * 保证窗口与内容严格贴齐：既不留多余透明区，也不裁掉最后一行。 */
+  function fitHeight() {
+    var head = document.getElementById("head");
+    var body = document.getElementById("body");
+    if (!head || !body) { return; }
+    var need = Math.ceil(head.offsetHeight + body.scrollHeight);
+    /* 候选条数超过「菜单可见行数」（设置项 menu_max_items）时，窗口高度只按前
+     * maxRows 行合计，其余条目在 .menu-body 内滚动：弹窗高度不再随候选数量增长。 */
+    var rows = body.querySelectorAll(".menu-item");
+    if (state.maxRows > 0 && rows.length > state.maxRows) {
+      var visible = 0;
+      for (var i = 0; i < state.maxRows; i++) { visible += rows[i].offsetHeight; }
+      var cs = window.getComputedStyle(body);
+      var pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      need = Math.ceil(head.offsetHeight + visible + pad);
+    }
+    if (Math.abs(need - state.lastFit) < 1) { return; }
+    state.lastFit = need;
+    invoke("cmd_menu_fit", { height: need }).catch(function () {});
+  }
+
+  function scheduleFit() {
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(function () { window.requestAnimationFrame(fitHeight); });
+    } else {
+      setTimeout(fitHeight, 16);
+    }
+  }
+
+  function render() {
+    var body = document.getElementById("body");
+    var cnt = document.getElementById("cnt");
+    if (cnt) { cnt.textContent = state.items.length + " 项"; }
+    if (!state.items.length) {
+      body.innerHTML = '<div class="menu-empty">没有匹配的条目</div>';
+      scheduleFit();
+      return;
+    }
+    var html = "";
+    for (var i = 0; i < state.items.length; i++) {
+      var it = state.items[i];
+      var hl = (i === state.selected) ? " hl" : "";
+      var desc = it.desc || it.content || "";
+      html += '<div class="menu-item' + hl + '" data-index="' + it.index + '" data-id="' + esc(it.item_id) + '">' +
+        (state.showIndex ? '<span class="num">' + it.index + '</span>' : '') +
+        '<span class="lbl">' +
+          '<div class="t">' + esc(it.label) + '</div>' +
+          (desc ? '<div class="d">' + esc(desc) + '</div>' : '') +
+        '</span>' +
+        '</div>';
+    }
+    body.innerHTML = html;
+
+    var rows = body.querySelectorAll(".menu-item");
+    for (var k = 0; k < rows.length; k++) {
+      rows[k].addEventListener("click", function () {
+        var id = this.getAttribute("data-id");
+        var idx = parseInt(this.getAttribute("data-index"), 10);
+        choose(id, idx);
+      });
+      rows[k].addEventListener("mouseenter", function () {
+        // 悬停只做视觉高亮，不改写键盘选中位置，避免与后端下发的 selected 错位。
+        highlightAt(body, k, false);
+      });
+    }
+    highlightAt(body, state.selected, true);
+    scheduleFit();
+  }
+
+  // 按候选位置（0 起）高亮：后端下发的 selected 是候选数组下标，
+  // 与条目的组内 index 是两套编号，不能混用。
+  function highlightAt(body, pos, scroll) {
+    var all = body.querySelectorAll(".menu-item");
+    for (var m = 0; m < all.length; m++) {
+      if (m === pos) {
+        all[m].classList.add("hl");
+        if (scroll && all[m].scrollIntoView) { all[m].scrollIntoView({ block: "nearest" }); }
+      } else {
+        all[m].classList.remove("hl");
+      }
+    }
+  }
+
+  function choose(itemId, index) {
+    if (itemId) { invoke("cmd_select_item", { itemId: itemId }); }
+    else { invoke("cmd_select_candidate", { index: index }); }
+  }
+
+  function onMenu(payload) {
+    applyTheme();
+    if (!payload) { return; }
+    state.items = payload.items || [];
+    state.showIndex = payload.show_index !== false;
+    // 菜单可见行数由后端按设置项下发，用于限制窗口高度（超出部分滚动查看）。
+    state.maxRows = payload.max_rows || 0;
+    // 保留当前高亮位置：后端在方向键移动时可能补发整份候选，
+    // 若是无脑重置为第一项，高亮就会在每次按键后跳回顶部。
+    if (!state.items.length) { state.selected = 0; }
+    else if (state.selected > state.items.length - 1) { state.selected = 0; }
+    var q = document.getElementById("q");
+    if (q) {
+      var label = payload.trigger ? (payload.trigger + (payload.group_name ? " · " + payload.group_name : "")) : (payload.group_name || "—");
+      q.textContent = label;
+    }
+    if (payload.opacity) {
+      document.body.style.opacity = String(Math.max(0.3, Math.min(1, payload.opacity / 100)));
+    }
+    render();
+  }
+
+  function onSelect(payload) {
+    if (!payload) { return; }
+    state.selected = payload.selected;
+    highlightAt(document.getElementById("body"), state.selected, true);
+  }
+
+  // 鼠标在菜单上移动/悬停也是一次活动，用于把后端的空闲超时计时推后（节流 400ms）。
+  var lastTouchAt = 0;
+  document.addEventListener("mousemove", function () {
+    var nowAt = Date.now();
+    if (nowAt - lastTouchAt < 400) { return; }
+    lastTouchAt = nowAt;
+    invoke("cmd_menu_touch").catch(function () {});
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { invoke("cmd_cancel"); return; }
+    if (/^[1-9]$/.test(e.key)) {
+      var n = parseInt(e.key, 10) - 1;
+      if (state.items[n]) { choose(state.items[n].item_id, state.items[n].index); }
+    }
+  });
+
+  applyTheme();
+  if (ev.listen) {
+    ev.listen("quickuuu://menu", function (e) { onMenu(e.payload); });
+    ev.listen("quickuuu://menu-select", function (e) { onSelect(e.payload); });
+    ev.listen("quickuuu://menu-close", function () {
+      document.getElementById("body").innerHTML = '<div class="menu-empty">等待触发…</div>';
+      state.items = [];
+      state.lastFit = 0;
+      scheduleFit();
+    });
+  }
+  scheduleFit();
+})();
+</script>
+</body>
+</html>

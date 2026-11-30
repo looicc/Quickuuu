@@ -1,0 +1,24 @@
+# 默认：自动识别文本文件，入库统一 LF，避免 Windows/macOS/Linux 提交互相污染
+* text=auto eol=lf
+
+# Windows 脚本必须保持 CRLF，否则 cmd.exe 解析异常
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制文件不做换行符转换
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.exe binary
+*.dll binary
+*.msi binary
+*.xlsx binary
+
+# GitHub 语言统计归类：Cargo.lock 不计入语言占比，
+# docs/evidence 下的实测截图属于文档附件
+Cargo.lock linguist-generated=false
+docs/evidence/** linguist-documentation=true
